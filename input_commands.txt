@@ -1,0 +1,16 @@
+detect capabilities
+vm_create demo-vm 2 2048 10240
+vm_boot 1
+vm_pause 1
+vm_resume 1
+ctr_pull nginx
+ctr_create 1
+ctr_start 1
+bench run 20
+inspect self
+inspect pid 999999999
+inspect namespaces 1 1
+compare
+snapshot
+frobnicate
+quit

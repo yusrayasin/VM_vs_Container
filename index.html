@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM vs Container Study</title>
+<style>
+:root { --navy:#14264a; --gold:#b98a1d; --ink:#1b2233; --bg:#f7f8fb; --card:#fff; --line:#d5dae6; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.5 "Segoe UI", Ubuntu, sans-serif; background:var(--bg); color:var(--ink); }
+header { background:var(--navy); color:#fff; padding:18px 24px; border-bottom:4px solid var(--gold); }
+h1 { margin:0; font:600 26px Georgia, serif; }
+main { max-width:1100px; margin:auto; padding:16px; }
+h2 { font:600 19px Georgia, serif; color:var(--navy); border-bottom:2px solid var(--gold); padding-bottom:4px; }
+button, input { font:inherit; padding:6px 12px; border:1px solid var(--navy); border-radius:4px; background:#fff; color:var(--navy); }
+button { cursor:pointer; } button:hover { background:var(--navy); color:#fff; }
+button:focus-visible, input:focus-visible { outline:3px solid var(--gold); }
+.bar { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; background:var(--card); }
+th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; }
+th { background:var(--navy); color:#fff; font-weight:600; }
+.src { font-size:12px; border-radius:3px; padding:1px 6px; border:1px solid; }
+.measured { color:#11663a; } .simulated { color:#8a6100; } .capability { color:#3b4f8c; }
+.chip { display:inline-block; border:1px solid var(--gold); border-radius:3px; padding:0 6px; margin:2px; font-size:13px; background:#fff; }
+pre { background:var(--card); border:1px solid var(--line); padding:10px; max-height:240px; overflow:auto; }
+svg { width:100%; min-width:640px; height:auto; font:13px "Segoe UI", Ubuntu, sans-serif; }
+svg rect { fill:#fff; stroke:var(--navy); stroke-width:1.5; }
+svg rect.k { fill:var(--gold); } svg rect.h { fill:var(--navy); } svg .w { fill:#fff; }
+svg text { text-anchor:middle; fill:var(--ink); }
+#msg { min-height:1.5em; font-weight:600; }
+</style>
+</head>
+<body>
+<header><h1>Virtual machines vs containers</h1></header>
+<main>
+<div class="bar">
+  <button id="refresh">Refresh</button>
+  <button data-post="/api/bench">Run benchmark</button>
+  <button data-get="/api/detect">Detect capabilities</button>
+  <button data-get="/api/inspect/self">Inspect engine process</button>
+  <button data-post="/api/reset">Reset</button>
+</div>
+<div class="bar">
+  <button data-post="/api/scenario/lifecycle_full">Full lifecycle</button>
+  <button data-post="/api/scenario/cold_boot_race">Cold boot race</button>
+  <button data-post="/api/scenario/density">Density</button>
+  <button data-post="/api/scenario/isolation_probe">Isolation probe</button>
+</div>
+<div class="bar">
+  <input id="pid" type="number" min="1" placeholder="PID" aria-label="Process ID">
+  <button id="inspectPid">Inspect PID</button>
+  <input id="iid" type="number" min="1" value="1" aria-label="Instance ID">
+  <span id="actions" class="bar" style="margin:0"></span>
+</div>
+<p id="msg" role="status"></p>
+<pre id="detail">Results of the last action appear here.</pre>
+
+<h2>Architecture</h2>
+<div class="scroll">
+<svg viewBox="0 0 800 300" role="img" aria-label="VMs run guest kernels on a hypervisor; containers share the host kernel">
+  <text x="200" y="18" id="vmTitle">Virtual machines</text>
+  <text x="600" y="18" id="ctrTitle">Containers</text>
+  <g>
+    <rect x="30" y="30" width="165" height="35"/><text x="112" y="52">App A + libs</text>
+    <rect x="205" y="30" width="165" height="35"/><text x="287" y="52">App B + libs</text>
+    <rect class="k" x="30" y="70" width="165" height="35"/><text x="112" y="92">Guest kernel</text>
+    <rect class="k" x="205" y="70" width="165" height="35"/><text x="287" y="92">Guest kernel</text>
+    <rect x="30" y="110" width="165" height="35"/><text x="112" y="132">Virtual hardware</text>
+    <rect x="205" y="110" width="165" height="35"/><text x="287" y="132">Virtual hardware</text>
+    <rect x="30" y="150" width="340" height="35"/><text x="200" y="172">Hypervisor (KVM + QEMU)</text>
+    <rect class="k" x="30" y="190" width="340" height="35"/><text x="200" y="212">Host kernel</text>
+    <rect class="h" x="30" y="230" width="340" height="35"/><text class="w" x="200" y="252" style="fill:#fff">Hardware (VT-x / AMD-V)</text>
+  </g>
+  <g>
+    <rect x="430" y="110" width="105" height="35"/><text x="482" y="132">App A + libs</text>
+    <rect x="547" y="110" width="105" height="35"/><text x="599" y="132">App B + libs</text>
+    <rect x="665" y="110" width="105" height="35"/><text x="717" y="132">App C + libs</text>
+    <rect x="430" y="150" width="340" height="35"/><text x="600" y="172">Namespaces + cgroups</text>
+    <rect class="k" x="430" y="190" width="340" height="35"/><text x="600" y="212">One shared host kernel</text>
+    <rect class="h" x="430" y="230" width="340" height="35"/><text x="600" y="252" style="fill:#fff">Hardware</text>
+  </g>
+</svg>
+</div>
+
+<h2>Lifecycle timelines</h2>
+<div id="timelines"></div>
+<h2>Metrics</h2>
+<div class="scroll"><table id="metrics"></table></div>
+<h2>Isolation matrix</h2>
+<div class="scroll"><table id="isolation"></table></div>
+<h2>Event log (last 64)</h2>
+<pre id="events"></pre>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;   // textContent: names can't inject HTML
+  if (cls) e.className = cls;
+  return e;
+}
+const badge = s => el('span', s, 'src ' + s);
+function table(t, heads, rows) {
+  t.replaceChildren();
+  const h = t.insertRow();
+  heads.forEach(x => h.appendChild(el('th', x)));
+  rows.forEach(r => {
+    const tr = t.insertRow();
+    r.forEach(v => {
+      const td = tr.insertCell();
+      if (v instanceof Node) td.appendChild(v); else td.textContent = v ?? 'n/a';
+    });
+  });
+}
+async function api(url, body) {
+  const opts = body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) };
+  return (await fetch(url, opts)).json();
+}
+async function refresh() {
+  const s = await api('/api/state');
+  table($('metrics'), ['Subject', 'Boot ms', 'RSS KB', 'Processes', 'Namespaces', 'Source'],
+    s.metrics.map(m => [m.name, m.boot_ms, m.rss_kb, m.process_count, m.namespace_count, badge(m.source)]));
+  table($('isolation'), ['Question', 'VM', 'Container', 'Source'],
+    s.isolation.map(r => [r.property, r.vm, r.container, badge(r.source)]));
+  const seen = {};
+  s.events.forEach(e => (seen[e.kind + ' ' + e.id] ||= []).push(e.to));
+  $('timelines').replaceChildren(...Object.entries(seen).map(([name, states]) => {
+    const row = el('div');
+    row.append(el('strong', name + ' '), ...states.map(x => el('span', x, 'chip')), badge('simulated'));
+    return row;
+  }));
+  if (!s.events.length) $('timelines').textContent = 'No instances yet. Run a scenario or create one.';
+  const live = (list, st) => list.filter(x => x.state === st).length;
+  $('vmTitle').textContent = `Virtual machines (${live(s.vms, 'RUNNING')} running, simulated)`;
+  $('ctrTitle').textContent = `Containers (${live(s.containers, 'RUNNING')} running, simulated)`;
+  $('events').textContent = s.events.slice().reverse()
+    .map(e => `#${e.seq} ${e.kind} ${e.id}: ${e.from} to ${e.to}`).join('\n') || 'No events yet.';
+}
+async function act(url, body) {
+  $('msg').textContent = 'Working...';
+  try {
+    const r = await api(url, body);
+    $('msg').textContent = r.ok ? 'Done: ' + r.cmd : 'Error: ' + r.error;
+    $('detail').textContent = JSON.stringify(r, null, 2);
+    await refresh();
+  } catch (e) {
+    $('msg').textContent = 'Cannot reach the server. Is make run still running?';
+  }
+}
+for (const [kind, names] of [['vm', ['create', 'boot', 'pause', 'resume', 'snapshot', 'destroy']],
+                             ['ctr', ['pull', 'create', 'start', 'stop', 'remove']]]) {
+  names.forEach(a => {
+    const b = el('button', kind + ' ' + a);
+    b.onclick = () => act(`/api/${kind}/${a}`,
+      { args: (a === 'pull' || (kind === 'vm' && a === 'create')) ? [] : [$('iid').value] });
+    $('actions').appendChild(b);
+  });
+}
+document.querySelectorAll('[data-get]').forEach(b => b.onclick = () => act(b.dataset.get));
+document.querySelectorAll('[data-post]').forEach(b => b.onclick = () => act(b.dataset.post, { reps: 20 }));
+$('inspectPid').onclick = () => act('/api/inspect/pid/' + encodeURIComponent($('pid').value || '0'));
+$('refresh').onclick = () => act('/api/state');
+refresh();
+</script>
+</body>
+</html>
